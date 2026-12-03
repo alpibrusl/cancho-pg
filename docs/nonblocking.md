@@ -348,7 +348,7 @@ again only once `tick` has moved all of that into the input and there is still r
   input are still delivered, as on every loss. A graceful close (FIN) is not reported while
   parked (`EPOLLIN`/`EPOLLRDHUP` are not asked for): it is read once there is room, after the answers before it. kqueue reports nothing
   for a filter that is not there, so on macOS a reset is seen by the next write (6) or the read once there is room.
-* **What the loop must do.** Nothing new for the loops in this repository, `cancho-web`'s `users_pg` and `lexsys-hooks`: each calls `flush`
+* **What the loop must do.** Nothing new for the loops in this repository, `cancho-web`'s `users_pg` and `cancho-hooks`: each calls `flush`
   once a turn (and the reconnecting ones `tick`). A loop that takes answers and then sleeps without calling `flush` or `tick` leaves a
   parked lane unwatched until its timeout; `next_wake` says 0 for it.
 * **Alternatives.** An edge-triggered poller (cancho has none); removing the socket from the poller while parked (`poller_remove`
@@ -391,5 +391,5 @@ change (`python3 tests/mutants.py`, Linux arm64 in Docker): **61 killed, 2 survi
 
 **Not verified.** macOS (kqueue) was not run: there a parked lane's read filter is removed, so a reset is seen by the next write or once
 there is room (the reset test checks the status on Linux only). A loop that calls neither `flush` nor `tick` after taking answers and sleeps
-without asking `next_wake` is not served (it was not before either: it spun). `lexsys-hooks` and `users_pg` were not run against this
+without asking `next_wake` is not served (it was not before either: it spun). `cancho-hooks` and `users_pg` were not run against this
 change; both call `flush` every turn after taking answers.

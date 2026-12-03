@@ -1843,7 +1843,7 @@ fn make_nonce[&h, &c](heap: &!h Heap, core: &!c Core, k: int) -> [heap] int {
     let cfg = contents(core.cfg);
     let seed_at = ci[1] + ci[2] + ci[3];
     ci[16] = ci[16] + 1;
-    var data = buffer.append(heap, buffer.empty(heap, 40), "lexsys-pg scram nonce ");
+    var data = buffer.append(heap, buffer.empty(heap, 40), "cancho-pg scram nonce ");
     data = buffer.push(heap, data, byte_of(k));
     var n = ci[16];
     var i = 0;

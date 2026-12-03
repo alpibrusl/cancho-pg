@@ -205,7 +205,7 @@ builder (A) until an endpoint needs it.
    useful and probably belong beside it. They would be built here first, where they have a
    test (SCRAM) and an asker.
 3. **The package's name.** `pg` is short and accurate; the generator and CRUD layer will be a
-   separate repository (`lexsys-orm` is the name used so far, though "ORM" overstates it).
+   separate repository (`cancho-orm` is the name used here, though "ORM" overstates it).
 
 ## 8. The generator, as built
 

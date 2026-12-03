@@ -9,10 +9,10 @@
 
 `README.md` has listed TLS under "not yet" since slice 1, and `docs/design.md` §5 has it in the queue. Three things make it due now:
 
-* **A database that is not on the same host.** Every deployment of `lexsys-hooks` so far put PostgreSQL on loopback or a private
+* **A database that is not on the same host.** Every deployment of `cancho-hooks` so far put PostgreSQL on loopback or a private
   network and called that enough. A managed PostgreSQL (and most production clusters) refuses a connection without TLS, or should.
   Today a cancho service cannot connect to one at all.
-* **`lexsys-hooks`' pure build** (its `docs/pure-tls.md`) delivers webhooks over cancho's own TLS client with no foreign function.
+* **`cancho-hooks`' pure build** (its `docs/pure-tls.md`) delivers webhooks over cancho's own TLS client with no foreign function.
   Its database connection is the one connection of that service that still cannot be encrypted, and the only way to encrypt it
   today would be to put OpenSSL back, which is what the pure build exists to remove.
 * **Channel binding** (`SCRAM-SHA-256-PLUS`) needs TLS first. It is not built here (section 9); TLS is its prerequisite.
@@ -71,7 +71,7 @@ Read from `packages/tls/tls.cho`, `client.cho`, `message.cho`, `packages/x509/ve
   `malloc` and a fill; with a zero fill LLVM makes it a `calloc`, so pages that are never written are not resident. *Measured* (Linux,
   arm64, `/proc/self/statm` around `tls.open`): an engine of 1 slot adds 340 pages of address space and nothing measurable to the
   resident set beyond the code; one of 8 slots, 816 pages, the same. A slot becomes resident when a connection uses it.
-* **It is not independently reviewed** (cancho #209). `lexsys-hooks` keeps OpenSSL as its default for webhooks until that review
+* **It is not independently reviewed** (cancho #209). `cancho-hooks` keeps OpenSSL as its default for webhooks until that review
   closes. This document does not change that status, and the README will say so next to the feature.
 
 ## 4. `sslmode`: `disable` and `verify-full`, and why only those
@@ -102,14 +102,14 @@ bytes over. That keeps `cancho authority` exact: the program's report names the 
 it already has, for the SCRAM nonce). *Corrected (section 11.3):* an `Fs` is narrowed once (`narrow` consumes it), so a program cannot
 hold both `Fs("/dev/urandom")` and `Fs("/etc/pg/ca.crt")`: it holds the prefix common to the two, which is `fs_read("")`. The library
 still reads nothing; the report of a program that reads both files says `fs_read("")`. `tests/narrow_tls.cho` reads its bundle from
-standard input instead and keeps `fs_read("/dev/urandom")`. A capability that splits into two narrowed ones is a cancho gap. `lexsys-hooks`' `tlsx.setup` searches four system locations because it needs `Fs("")` anyway;
+standard input instead and keeps `fs_read("/dev/urandom")`. A capability that splits into two narrowed ones is a cancho gap. `cancho-hooks`' `tlsx.setup` searches four system locations because it needs `Fs("")` anyway;
 a library that took `Fs("")` would force that on every program that used it.
 
 * **A bundle with no usable root is refused** at setup, before any connection: a store that trusts nothing would fail every handshake
   with `x509-unknown-issuer`, which is the right outcome reported at the wrong time. A block that is not a certificate is skipped, as the
   engine does (`tls.skipped`).
 * **The bundle must fit** the engine's 1 MiB of roots (`x509-chain-too-large` otherwise); the examples read at most 2 MiB of PEM and
-  refuse a file that fills the buffer rather than truncate it, as `lexsys-hooks` does.
+  refuse a file that fills the buffer rather than truncate it, as `cancho-hooks` does.
 * **The environment is not read** (`PGSSLROOTCERT`, `PGSSLMODE`): cancho has no environment without a foreign call. A program takes them as
   arguments or configuration.
 
@@ -167,7 +167,7 @@ connection.
 
 **A secure pool makes its own connections.** `add` takes a `Conn` that was logged in elsewhere; a TLS session cannot move from another
 engine into this one, so `add` on a secure pool refuses the connection (-1, closed). A secure pool is used with `reconnect`, which is how
-`lexsys-hooks` uses the pool already.
+`cancho-hooks` uses the pool already.
 
 **The login gains three phases, all on the poller's events and the loop's turns, nothing waiting:**
 
@@ -243,7 +243,7 @@ waiting for the kernel, and a read). *Corrected (section 11.2):* resident, about
 and a few queries never touch are not resident. The roots: what the bundle's DER takes. A plain pool or a `disable` link: an engine of one slot that is
 never written (address space only, section 3). Measured in section 11.
 
-**Time.** A full TLS 1.3 handshake on every connection (no resumption: the server issues no tickets, section 2). `lexsys-hooks` measured the
+**Time.** A full TLS 1.3 handshake on every connection (no resumption: the server issues no tickets, section 2). `cancho-hooks` measured the
 engine's full handshake at about 2.9 ms of CPU on its machine against 0.3 to 0.6 ms for OpenSSL. For a database that is paid once per
 connection, not per query; the pool reconnects rarely. Section 11 measures what opening a TLS connection to PostgreSQL costs against a plain one.
 
@@ -256,7 +256,7 @@ has locked.
 `x509` with it through the store's requirements), and `cancho install` puts the sources in `build/deps`. The pool's store requires `tls` by
 a lock with an origin, so a consumer of `pg.pool` gets `tls` fetched with it; `pg.ssl` is a third store, `.cancho-vcs-ssl`, requiring `pg` and
 `tls`; `pg` requires nothing new. **What that costs a consumer of the pool that never uses TLS**: the compiler pin above, the build time of the
-nine modules, and the module name `tls` in its program, which `lexsys-hooks`' OpenSSL build already uses for its own module (section 12,
+nine modules, and the module name `tls` in its program, which `cancho-hooks`' OpenSSL build already uses for its own module (section 12,
 question 1).
 
 **Not done, on purpose or because the engine cannot:** `require`, `verify-ca`, `prefer`, `allow` (section 4); direct TLS (no ALPN); client
@@ -413,7 +413,7 @@ pieces, which it does not.
   poller reports it ready every turn. Not changed here (it is the existing pool's, and a caller sizes the input above its replies);
   recorded for the pool's own backlog. *Corrected:* fixed since, plain and TLS ([`nonblocking.md`](nonblocking.md) §10): a lane whose
   input is full is not watched for reading until room is made, and plaintext the engine holds counts as input.
-* **`lexsys-hooks`' default build cannot take this pool as it is** (section 12, question 1): checked with `cancho check` of its `src/`, its
+* **`cancho-hooks`' default build cannot take this pool as it is** (section 12, question 1): checked with `cancho check` of its `src/`, its
   other dependencies and this `pg` and pool: `function open is defined twice` (its `tls` module and cancho's). The previous pool checks
   clean against the same sources with `653bdd1`.
 
@@ -457,12 +457,12 @@ tests' Linux assumptions (`reconnect.md` §6.6 ran Linux only), unchanged by thi
   1.02 s, both lanes live at 1.78 s). So x86-64 is run too; the measurements of 11.2 are arm64 only.
 * **RSA certificate chains, a real CA's chain, a managed PostgreSQL.** The test CA is P-256 and one level.
 * **PostgreSQL other than 16**, and a server that offers only TLS 1.2 (the engine does 1.2 with the extended master secret).
-* **`lexsys-hooks` over TLS.** Its default build collides (above); its pure build was not tried with this pool.
+* **`cancho-hooks` over TLS.** Its default build collides (above); its pure build was not tried with this pool.
 * **The long run.** No soak; the restart test is one restart.
 
 ## 12. Open questions, each with a proposed answer
 
-1. **The module name `tls` in every program that uses the pool.** `lexsys-hooks`' default (OpenSSL) build has its own module `tls`, and
+1. **The module name `tls` in every program that uses the pool.** `cancho-hooks`' default (OpenSSL) build has its own module `tls`, and
    cancho has one namespace of modules per program, so taking this pool there collides. *Proposed:* hooks renames its OpenSSL module
    (`ossl`) when it moves its pin to this pool; that module is on its way out (its `docs/pure-tls.md`), and two stores of the pool, one
    with TLS and one without, would be a copy to keep in step for a module that will be deleted.
@@ -475,7 +475,7 @@ tests' Linux assumptions (`reconnect.md` §6.6 ran Linux only), unchanged by thi
    `tick`, which every caller would have to change. A certificate's dates are checked to the second; the drift of a monotonic clock over
    the life of a service is seconds, and a host whose clock is stepped by hours has other problems.
 5. **The engine is not independently reviewed (cancho #209).** *Proposed:* ship it, documented as such in the README beside the feature,
-   and let `lexsys-hooks` decide whether its database connection uses it before #209 closes. An unencrypted connection to a remote database
+   and let `cancho-hooks` decide whether its database connection uses it before #209 closes. An unencrypted connection to a remote database
    is worse than an encrypted one by an unreviewed client; the choice is the deployment's, and `disable` stays the default.
 6. **Channel binding.** *Proposed:* after this, as its own step: it needs `tls-server-end-point` (a hash of the server's certificate) from the
    engine, which is a small cancho addition, and SCRAM's `p=tls-server-end-point` in `pg`.
