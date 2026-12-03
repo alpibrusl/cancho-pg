@@ -6,7 +6,7 @@
 
 ## 1. The problem
 
-`pg.pool` took connections that were already logged in (`pool.add`), and when one failed it was gone: `lexsys-hooks`, which keeps
+`pg.pool` took connections that were already logged in (`pool.add`), and when one failed it was gone: `cancho-hooks`, which keeps
 its history, its endpoints and its schedules in PostgreSQL through one pool, stayed unready after the database came back until the service was
 restarted (`/readyz` 503, the history dropping rows, the management routes answering 503). The first connections were made by blocking
 helpers before the loop ran, so the start waited while the database was silent. And the obvious repair, a reconnect in the loop with
@@ -231,7 +231,7 @@ A wrong password (SCRAM role, waits 100 to 800 ms): attempts at 0, 100, 300, 700
 | existing tests unchanged | `tests/e2e.py` 46 of 46 (the pool tests among them), through the pooler proxy as well, the pooler suites, `pg_test` 20 of 20 plus 3 new; none was edited |
 | fmt and CI | `cancho fmt --check` clean; every step of `ci.yml` run locally against a private PostgreSQL 16 (the stores included) |
 | mutants | 30 single-edit mutants of `pool.cho` and `pg.cho`, section 6.5, all killed |
-| `lexsys-hooks` | its sources, as checked out, build against this `pg.cho` and `pool.cho` unchanged |
+| `cancho-hooks` | its sources, as checked out, build against this `pg.cho` and `pool.cho` unchanged |
 
 ### 6.5 The mutants (`tests/mutants.py`; each is applied to the file, which is restored from a saved copy and compared with `cmp`)
 
