@@ -514,3 +514,54 @@ Tests: `tests/export_test.py` (20, on the generic build) and `tests/export_varia
 * **IPv6** hosts are refused by the script: **open**.
 * **A timing of the variant** against the generic build was not taken; it runs the same core, and nothing is claimed about its speed beyond §10.7's numbers for the generic one.
 
+
+## 12. A login by challenge, for cancho-db (`login_challenge`)
+
+> **Status: design** (2026-12-11), before any code.
+
+**The problem.** cancho-db's engine takes a capability token as a login (cancho-db `docs/m3-engine.md` 6at). With the password login the client sends
+`base64url(token || seed of the token's last key)` as a cleartext password: the server holds the agent's key, and could make commits in its name
+that its verifiers accept. cancho-db also offers a login by challenge (6de), where the key never leaves the client: a SASL exchange with a mechanism
+of its own, `CANCHO-ED25519`. `pg.login` cannot answer it: `login_asks` sees SASL without `SCRAM-SHA-256` and gives up (status 5). Found by serving
+cancho-web's `users_pg` on cancho-os against cancho-db with a token.
+
+### 12.1 The exchange (cancho-db's `src/challenge.cho`, read)
+
+```
+C: StartupMessage              user, database, and cancho.attest = 1
+S: AuthenticationSASL          'R' int32(10) "CANCHO-ED25519" 0 0
+C: SASLInitialResponse         'p' "CANCHO-ED25519" 0 int32(n) token
+S: AuthenticationSASLContinue  'R' int32(11) nonce(32) log-key(32)
+C: SASLResponse                'p' signature(64)
+S: AuthenticationSASLFinal     'R' int32(12), AuthenticationOk and the rest to ReadyForQuery, or an ErrorResponse
+```
+
+The signature is Ed25519, by the token's last key, over `"cancho-db/login/v1" || 0x00 || nonce || log-key || database`.
+
+### 12.2 The change
+
+* **`pg.login_challenge(heap, conn, user, token, seed, database, log_key)`**: the exchange above over a blocking `Conn`, to ReadyForQuery.
+  Answers the reply and a status, as `login` does: 0, 1 to 3 (the connection), 4 (an ErrorResponse: the server refused; the reply holds why),
+  6 (a write failed), and three of its own: **8** the server did not offer `CANCHO-ED25519`, **9** its continue message is not 64 bytes,
+  **10** `log_key` is not empty and the server named another log key. `log_key` lets a client hold the server to the log it expects; empty takes any.
+* **`pg.challenge_password(heap, text)`**: the password cancho-db's tools print, `base64url(token || seed)`, split into the token and the
+  32-byte seed; `ok` false for text that is not base64url or is shorter than 33 bytes. So a program configured with that password can log in
+  by challenge without the seed ever being sent.
+* Pure parts, each tested alone: `startup_attest` (the startup message with `cancho.attest=1`), `challenge_offered(reply)`,
+  `sasl_initial_as(mechanism, data)`, `challenge_data(reply)` (where the 64 bytes are), `challenge_message(nonce, log_key, database)` and
+  `challenge_signature(seed, nonce, log_key, database, out)`.
+* `pg.login` does not change. Attesting commits (6de, part 2: the server sends each commit's record, the client checks and signs it) is **not**
+  in this change: a client that logs in by challenge and attests nothing leaves its commits unattested, which cancho-db's verifiers count.
+
+### 12.3 Gates (fixed before the code)
+
+1. **Unit tests** (`tests/pg_test.cho`), with no server: the startup bytes; offered and not offered (SCRAM only, an ErrorResponse); the
+   continue data found, too short, absent; the signed message's bytes; **the signature equal to a vector made by another Ed25519
+   implementation** (Python's `cryptography`, written into the test); `challenge_password` on a password `mint.py` printed, and on text that is
+   not one.
+2. **Against cancho-db's real engine** (`tests/challenge_e2e.py`, run by hand: CI does not build cancho-db): a program built on `pg` logs in by
+   challenge to an engine started with `logins=challenge`, runs a query and an insert; the same password through `pg.login` is refused
+   (`login-challenge-required`); a token under another root is refused; a `log_key` that is not the server's is status 10. The engine's log
+   then verifies with cancho-db's verifiers, and its commits name the token.
+3. **Mutants** of the new code, each killed by 1 or 2: the database left out of the signed message; the nonce and key swapped; the
+   `cancho.attest` parameter not sent; the log-key check skipped; a short continue accepted.
