@@ -1,0 +1,16 @@
+{
+  "entries": {
+    "852ebfaeb0ddc3c6930fda2e6e9928f53a5d2db9351da93abedd4f5bb0372451": {
+      "name": "put",
+      "stage_id": "51b5a02aafe5fccbe7a357fc21728af68d1465fd862a88a0a90ec980a5fe9888",
+      "source_hash": "5ec8e299115c101591e80b3a70c24f313dbc3de6c7fe35cfc737c78e0bf18e77",
+      "uses_std": true
+    },
+    "f7ac450ba664607eaea450dd6bccc490e547570fa3685cb679f85f362e366ac9": {
+      "name": "login",
+      "stage_id": "7054828ad7ea4c6c56787da663685e20a832afad05731bfcc9899b00b8de5041",
+      "source_hash": "5ec8e299115c101591e80b3a70c24f313dbc3de6c7fe35cfc737c78e0bf18e77",
+      "uses_std": true
+    }
+  }
+}

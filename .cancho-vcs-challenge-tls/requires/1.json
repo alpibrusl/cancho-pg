@@ -1,0 +1,37 @@
+{
+  "store": "../.cancho-vcs-challenge",
+  "lock": {
+    "entries": {
+      "data_at": {
+        "sig_id": "34d25348f02b37a068f993acc6c205bb480ea0659b04f6fa23c81ea2b037045f",
+        "stage_id": "fb4a9c2049d2f8ae43ee46e11bc12f83a59236578843a5fac03156868d643474",
+        "source_hash": "626475b0ba6904d07278047d15c7ef21542672951b9513e6e9ec86c46633308a"
+      },
+      "initial": {
+        "sig_id": "915b5e8dd8641e037aeeb40e5b5f993802593b9735bd5c38ec6324ee7155b56a",
+        "stage_id": "751491a1dad3c4c0dd4eb769bea71ab15d721b2509a4fc379d3c244bb49416a4",
+        "source_hash": "626475b0ba6904d07278047d15c7ef21542672951b9513e6e9ec86c46633308a"
+      },
+      "offered": {
+        "sig_id": "53504ae149c0b338540e90b7c5a95d47e8b81ddcace620132653dcfecda00c78",
+        "stage_id": "bd8cceacf29b930449daa9a69f543892134837cab0ed41bf2df65c88593fba7b",
+        "source_hash": "626475b0ba6904d07278047d15c7ef21542672951b9513e6e9ec86c46633308a"
+      },
+      "response": {
+        "sig_id": "9de45d2c4b5bce7ea42392292e2696f796d81195d6ee605dcb8513ea6bd87a17",
+        "stage_id": "86edb55c466d9d83f44783badede149071c0faa89db2fe4a6ed16eaee9d9f266",
+        "source_hash": "626475b0ba6904d07278047d15c7ef21542672951b9513e6e9ec86c46633308a"
+      },
+      "sign": {
+        "sig_id": "7b232d42fd0c18702c3e1b77fc0ced33d896578f460b3e88b7167f42f6a38b2b",
+        "stage_id": "3c4dedafde9c9c47032ee947f20303ba8a573ee509121e53e01f9ac7e01aa338",
+        "source_hash": "626475b0ba6904d07278047d15c7ef21542672951b9513e6e9ec86c46633308a"
+      },
+      "startup_attest": {
+        "sig_id": "765b262a627969d5d1b5e26277b85e7c10493b3ec0740b4d6c850c29730fed99",
+        "stage_id": "35a4f4e62f0c5ec83da978aace32f5d01bf050b5b470c4a596c8ea2e7295907c",
+        "source_hash": "626475b0ba6904d07278047d15c7ef21542672951b9513e6e9ec86c46633308a"
+      }
+    }
+  }
+}

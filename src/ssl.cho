@@ -407,6 +407,15 @@ pub fn receive[&h, &l](heap: &!h Heap, link: &!l Link) -> [heap, conn_read, conn
     return read_until(heap, link, buffer.empty(heap, 256), false);
 }
 
+// As `pg.receive_login` and `pg.receive_more`, over the link: for a login written outside this module (`pg.challenge_tls`).
+pub fn receive_login[&h, &l](heap: &!h Heap, link: &!l Link) -> [heap, conn_read, conn_write] (buffer.Buffer, int) {
+    return read_until(heap, link, buffer.empty(heap, 256), true);
+}
+
+pub fn receive_more[&h, &l](heap: &!h Heap, link: &!l Link, acc: buffer.Buffer) -> [heap, conn_read, conn_write] (buffer.Buffer, int) {
+    return read_until(heap, link, acc, false);
+}
+
 // Send `message` (consumed) and read the reply up to ReadyForQuery: any request, such as what a `pgen` module's
 // `<name>_start` builds.
 fn exchange[&h, &l](heap: &!h Heap, link: &!l Link, message: buffer.Buffer) -> [heap, conn_read, conn_write] (buffer.Buffer, int) {

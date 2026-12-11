@@ -1,0 +1,127 @@
+edition 5;
+
+module pg.challenge_tls;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// cancho-db's login by challenge (`pg.challenge`, docs/design.md section 12) over a `pg.ssl` link (section 13): the way a
+// client on another machine logs in, since cancho-db takes one only over TLS. A module of its own, so that neither
+// `pg.challenge` takes the TLS engine nor `pg.ssl` the signing.
+//
+//     let (link, s) = ssl.open(heap, conn, pg.sslmode_verify_full(), server_name, entropy, pem, clock_unix_ms(clock));
+//     let (hello, s) = challenge_tls.login(heap, link, user, token, seed, database, log_key);
+
+import std.buffer;
+import std.bytes;
+import pg;
+import pg.challenge;
+import pg.ssl;
+
+// Write all of `bytes` over the link: 0, or 6 if the link refused it.
+fn put[&l, &b](link: &!l ssl.Link, bytes: &b [byte]) -> [conn_write] int {
+    if ssl.send(link, bytes) {
+        return 0;
+    }
+    return 6;
+}
+
+// `challenge.login` over the link: the same arguments and statuses (6, here, a write the link refused). Its decisions are
+// all `pg.challenge`'s; only the transport is `pg.ssl`'s.
+pub fn login[&h, &l, &u, &t, &s, &d, &k](heap: &!h Heap, link: &!l ssl.Link, user: &u [byte], token: &t [byte], seed: &s [byte], database: &d [byte], log_key: &k [byte]) -> [heap, conn_read, conn_write] (buffer.Buffer, int) {
+    if len(seed) != 32 {
+        return (buffer.empty(heap, 1), 11);
+    }
+    let hello = challenge.startup_attest(heap, user, database);
+    var sent = 0;
+    borrow hello as &hb in {
+        sent = put(link, buffer.bytes(hb));
+    }
+    buffer.drop(heap, hello);
+    if sent != 0 {
+        return (buffer.empty(heap, 1), sent);
+    }
+    let (first, s1) = ssl.receive_login(heap, link);
+    if s1 != 0 {
+        return (first, s1);
+    }
+    var asked = 8;
+    borrow first as &fb in {
+        asked = challenge.offered(buffer.bytes(fb));
+    }
+    if asked != 0 {
+        return (first, asked);
+    }
+    buffer.drop(heap, first);
+    let init = challenge.initial(heap, token);
+    borrow init as &ib in {
+        sent = put(link, buffer.bytes(ib));
+    }
+    buffer.drop(heap, init);
+    if sent != 0 {
+        return (buffer.empty(heap, 1), sent);
+    }
+    let (second, s2) = ssl.receive_login(heap, link);
+    if s2 != 0 {
+        return (second, s2);
+    }
+    var at = 0 - 9;
+    borrow second as &sb in {
+        at = challenge.data_at(buffer.bytes(sb));
+    }
+    if at < 0 {
+        return (second, 0 - at);
+    }
+    var wrong_key = false;
+    let sig = box_slice(heap, 64, byte_of(0));
+    borrow second as &sb in {
+        let data = buffer.bytes(sb)[at..at + 64];
+        if len(log_key) != 0 && !bytes.equal(data[32..64], log_key) {
+            wrong_key = true;
+        } else {
+            borrow mut sig as &!sw in {
+                challenge.sign(heap, seed, data, database, contents(sw));
+            }
+        }
+    }
+    if wrong_key {
+        unbox_slice(heap, sig);
+        return (second, 10);
+    }
+    buffer.drop(heap, second);
+    var reply = buffer.empty(heap, 1);
+    borrow sig as &sr in {
+        buffer.drop(heap, reply);
+        reply = challenge.response(heap, contents(sr));
+    }
+    unbox_slice(heap, sig);
+    borrow reply as &rb in {
+        sent = put(link, buffer.bytes(rb));
+    }
+    buffer.drop(heap, reply);
+    if sent != 0 {
+        return (buffer.empty(heap, 1), sent);
+    }
+    // AuthenticationSASLFinal, or the refusal; after the first, what follows is read to ReadyForQuery
+    let (third, s3) = ssl.receive_login(heap, link);
+    if s3 != 0 {
+        return (third, s3);
+    }
+    var bad = false;
+    borrow third as &tb in {
+        bad = pg.failure(buffer.bytes(tb)) >= 0;
+    }
+    if bad {
+        return (third, 4);
+    }
+    let (all, s4) = ssl.receive_more(heap, link, third);
+    if s4 != 0 {
+        return (all, s4);
+    }
+    borrow all as &ab in {
+        bad = pg.failure(buffer.bytes(ab)) >= 0;
+    }
+    if bad {
+        return (all, 4);
+    }
+    return (all, 0);
+}
