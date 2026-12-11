@@ -626,4 +626,10 @@ cancho-web's `users_pg` from QEMU to a Raspberry Pi 4 whose database is on anoth
   `verify-full` to `pg.test`, and a trust store of another authority is 15 `x509-unknown-issuer` before anything is signed; the log
   verifies with both of cancho-db's verifiers. The run without `--tls` still passes its 11.
 * **Gate 3** (**measured**): `tests/challenge_mutants.py`, 10 mutants, 10 killed; the two of this module by `--tls`.
-* **Gate 2** stays as 13.2 says: the refusal in clear of a client from another machine is not exercised on one machine.
+* **Gate 2, on two machines** (**measured** 2026-12-11, by hand): cancho-db's engine on a Raspberry Pi 5 (Linux) with `tls=` and
+  `logins=challenge`; cancho-web's `users_pg`, rebuilt on `pg.challenge_tls`, as a program file of cancho-os 0.0.118 on a Raspberry
+  Pi 4, its date from SNTP, its roots a test CA, `verify-full` to the address it dials. Create, list, delete and a refused body
+  answered over HTTP; the engine's log, exported afterwards, is `ok commits=14 branches=1 level=2` for both of cancho-db's
+  verifiers. From a third machine, psql in clear is `tls-required` and with TLS and a password `login-challenge-required`.
+  **Found there:** `ssl.open` calls `conn_nodelay`, which cancho's `--program` target does not offer; the run used a copy of
+  `src/ssl.cho` without that line (cancho-os has no Nagle delay to turn off). Open: the target, or `pg.ssl`, should allow it.
