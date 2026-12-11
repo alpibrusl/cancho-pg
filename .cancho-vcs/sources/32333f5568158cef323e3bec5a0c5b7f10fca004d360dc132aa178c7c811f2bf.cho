@@ -1297,6 +1297,18 @@ fn read_until[&h, &c](heap: &!h Heap, conn: &!c Conn, acc: buffer.Buffer, login:
     return (a, status);
 }
 
+// Read the server's answer during a login: up to ReadyForQuery, an ErrorResponse, or an authentication request that
+// asks for something (any but AuthenticationOk). For a login mechanism written outside this module (`pg.challenge`).
+pub fn receive_login[&h, &c](heap: &!h Heap, conn: &!c Conn) -> [heap, conn_read] (buffer.Buffer, int) {
+    return read_until(heap, conn, buffer.empty(heap, 256), true);
+}
+
+// Go on reading after a login's last request (what `receive_login` stopped at, in `acc`): to ReadyForQuery, or to the
+// end of the connection after an ErrorResponse.
+pub fn receive_more[&h, &c](heap: &!h Heap, conn: &!c Conn, acc: buffer.Buffer) -> [heap, conn_read] (buffer.Buffer, int) {
+    return read_until(heap, conn, acc, false);
+}
+
 // Read the server's answer to what was just sent: everything up to ReadyForQuery.
 // Answers the reply (every message, in order) and a status code.
 pub fn receive[&h, &c](heap: &!h Heap, conn: &!c Conn) -> [heap, conn_read] (buffer.Buffer, int) {

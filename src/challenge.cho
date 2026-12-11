@@ -1,0 +1,299 @@
+edition 5;
+
+module pg.challenge;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// A login by challenge to cancho-db (docs/design.md section 12): the SASL mechanism `CANCHO-ED25519`. The client sends its
+// capability token; the server answers a fresh nonce and its log's public key; the client signs them, with the database
+// it asked for, by the token's last key. The key never crosses the wire.
+//
+//     C: StartupMessage              user, database, cancho.attest = 1
+//     S: AuthenticationSASL          'R' int32(10) "CANCHO-ED25519" 0 0
+//     C: SASLInitialResponse         'p' "CANCHO-ED25519" 0 int32(n) token
+//     S: AuthenticationSASLContinue  'R' int32(11) nonce(32) log-key(32)
+//     C: SASLResponse                'p' signature(64)
+//     S: AuthenticationSASLFinal     'R' int32(12), AuthenticationOk ... ReadyForQuery, or an ErrorResponse
+
+import std.buffer;
+import std.bytes;
+import std.ed25519;
+import pg;
+
+pub fn mechanism() -> [] &static [byte] {
+    return "CANCHO-ED25519";
+}
+
+fn put32[&h](heap: &!h Heap, b: buffer.Buffer, n: int) -> [heap] buffer.Buffer {
+    var o = buffer.push(heap, b, byte_of(n / 16777216 % 256));
+    o = buffer.push(heap, o, byte_of(n / 65536 % 256));
+    o = buffer.push(heap, o, byte_of(n / 256 % 256));
+    return buffer.push(heap, o, byte_of(n % 256));
+}
+
+fn cstr[&h, &s](heap: &!h Heap, b: buffer.Buffer, s: &s [byte]) -> [heap] buffer.Buffer {
+    return buffer.push(heap, buffer.append(heap, b, s), byte_of(0));
+}
+
+// The startup message of `pg.startup` with one more parameter, `cancho.attest` = `1`: the client asks for this login.
+pub fn startup_attest[&h, &u, &d](heap: &!h Heap, user: &u [byte], database: &d [byte]) -> [heap] buffer.Buffer {
+    // length (4) + protocol (4) + "user\0" user\0 + "database\0" database\0 + "cancho.attest\0" "1\0" + final \0
+    var m = put32(heap, buffer.empty(heap, 96), 41 + len(user) + len(database));
+    m = put32(heap, m, 196608);
+    m = cstr(heap, m, "user");
+    m = cstr(heap, m, user);
+    m = cstr(heap, m, "database");
+    m = cstr(heap, m, database);
+    m = cstr(heap, m, "cancho.attest");
+    m = cstr(heap, m, "1");
+    return buffer.push(heap, m, byte_of(0));
+}
+
+// Whether the server's answer `m` to the startup is an AuthenticationSASL that offers `CANCHO-ED25519`: 0 if it does,
+// 4 if it holds an ErrorResponse, 8 if it asks for something else.
+pub fn offered[&b](m: &b [byte]) -> [] int {
+    var at = 0;
+    var found = false;
+    while pg.size(m, at) > 0 {
+        if pg.kind(m, at) == 69 {
+            return 4;
+        }
+        if pg.kind(m, at) == 82 && pg.auth_code(m, at) == 10 {
+            // the mechanisms, each a C string, after the code; an empty one ends the list
+            var p = at + 9;
+            let end = at + pg.size(m, at);
+            while p < end && int_of(m[p]) != 0 {
+                var q = p;
+                while q < end && int_of(m[q]) != 0 {
+                    q = q + 1;
+                }
+                if bytes.equal(m[p..q], mechanism()) {
+                    found = true;
+                }
+                p = q + 1;
+            }
+        }
+        at = at + pg.size(m, at);
+    }
+    if found {
+        return 0;
+    }
+    return 8;
+}
+
+// SASLInitialResponse for this mechanism: 'p', its length, the mechanism's name, the length of `token`, `token`.
+pub fn initial[&h, &t](heap: &!h Heap, token: &t [byte]) -> [heap] buffer.Buffer {
+    var m = put32(heap, buffer.push(heap, buffer.empty(heap, 64 + len(token)), byte_of(112)), 4 + len(mechanism()) + 1 + 4 + len(token));
+    m = cstr(heap, m, mechanism());
+    m = put32(heap, m, len(token));
+    return buffer.append(heap, m, token);
+}
+
+// SASLResponse: 'p', its length, the 64-byte signature.
+pub fn response[&h, &s](heap: &!h Heap, signature: &s [byte]) -> [heap] buffer.Buffer {
+    let m = put32(heap, buffer.push(heap, buffer.empty(heap, 72), byte_of(112)), 4 + len(signature));
+    return buffer.append(heap, m, signature);
+}
+
+// Where the server's 64 bytes (nonce, then the log's key) are in its answer `m`: their first index; -4 if the answer holds
+// an ErrorResponse, -9 if its AuthenticationSASLContinue does not carry exactly 64 bytes or there is none.
+pub fn data_at[&b](m: &b [byte]) -> [] int {
+    var at = 0;
+    while pg.size(m, at) > 0 {
+        if pg.kind(m, at) == 69 {
+            return 0 - 4;
+        }
+        if pg.kind(m, at) == 82 && pg.auth_code(m, at) == 11 {
+            if pg.size(m, at) != 9 + 64 {
+                return 0 - 9;
+            }
+            return at + 9;
+        }
+        at = at + pg.size(m, at);
+    }
+    return 0 - 9;
+}
+
+// What is signed: `"cancho-db/login/v1" || 0x00 || nonce || log key || database` (`data` is the server's 64 bytes).
+pub fn message[&h, &d, &b](heap: &!h Heap, data: &d [byte], database: &b [byte]) -> [heap] buffer.Buffer {
+    let m = cstr(heap, buffer.empty(heap, 19 + 64 + len(database)), "cancho-db/login/v1");
+    return buffer.append(heap, buffer.append(heap, m, data), database);
+}
+
+// The signature of `message(data, database)` by the 32-byte `seed`, into `out` (64 bytes).
+pub fn sign[&h, &s, &d, &b, &o](heap: &!h Heap, seed: &s [byte], data: &d [byte], database: &b [byte], out: &!o [byte]) -> [heap] int {
+    let m = message(heap, data, database);
+    borrow m as &mr in {
+        ed25519.sign(seed, buffer.bytes(mr), out);
+    }
+    buffer.drop(heap, m);
+    return 0;
+}
+
+fn url_value(c: int) -> [] int {
+    if c >= 65 && c <= 90 {
+        return c - 65;
+    }
+    if c >= 97 && c <= 122 {
+        return c - 71;
+    }
+    if c >= 48 && c <= 57 {
+        return c + 4;
+    }
+    if c == 45 {
+        return 62;
+    }
+    if c == 95 {
+        return 63;
+    }
+    return 0 - 1;
+}
+
+// The password cancho-db's `mint.py password` prints, `base64url(token || seed)` without padding, split: the token, the
+// 32-byte seed, and whether `text` was one (base64url, its tail bits zero, at least 33 bytes). When it was not, the
+// buffers are empty.
+pub fn split_password[&h, &s](heap: &!h Heap, text: &s [byte]) -> [heap] (buffer.Buffer, buffer.Buffer, bool) {
+    var ok = len(text) % 4 != 1;
+    var bits = 0;
+    var have = 0;
+    var raw = buffer.empty(heap, len(text) / 4 * 3 + 3);
+    var i = 0;
+    while ok && i < len(text) {
+        let v = url_value(int_of(text[i]));
+        if v < 0 {
+            ok = false;
+        } else {
+            bits = bits * 64 + v;
+            have = have + 6;
+            if have >= 8 {
+                have = have - 8;
+                var p = 1;
+                var k = 0;
+                while k < have {
+                    p = p * 2;
+                    k = k + 1;
+                }
+                raw = buffer.push(heap, raw, byte_of(bits / p % 256));
+                bits = bits % p;
+            }
+        }
+        i = i + 1;
+    }
+    if bits != 0 {
+        ok = false;
+    }
+    var n = 0;
+    borrow raw as &rr in {
+        n = buffer.size(rr);
+    }
+    if !ok || n < 33 {
+        buffer.drop(heap, raw);
+        return (buffer.empty(heap, 1), buffer.empty(heap, 1), false);
+    }
+    var token = buffer.empty(heap, n - 32);
+    var seed = buffer.empty(heap, 32);
+    borrow raw as &rr in {
+        token = buffer.append(heap, token, buffer.bytes(rr)[0..n - 32]);
+        seed = buffer.append(heap, seed, buffer.bytes(rr)[n - 32..n]);
+    }
+    buffer.drop(heap, raw);
+    return (token, seed, true);
+}
+
+fn sent[&h, &c](heap: &!h Heap, conn: &!c Conn, m: buffer.Buffer) -> [heap, conn_write] bool {
+    var ok = false;
+    borrow m as &mb in {
+        ok = pg.send(conn, buffer.bytes(mb));
+    }
+    buffer.drop(heap, m);
+    return ok;
+}
+
+// The login over a blocking `Conn`, to ReadyForQuery. `seed` is the 32-byte seed of the token's last key; `log_key`, if not
+// empty, is the log key the client expects, and another is refused before anything is signed. Answers the server's last
+// reply and a status: 0 logged in; 1 to 3 the connection (as `pg.receive`); 4 the server refused (an ErrorResponse, the
+// reply says why); 6 a write failed; 8 the server did not offer `CANCHO-ED25519`; 9 its challenge is not 64 bytes; 10 the
+// server's log key is not `log_key`; 11 `seed` is not 32 bytes.
+pub fn login[&h, &c, &u, &t, &s, &d, &k](heap: &!h Heap, conn: &!c Conn, user: &u [byte], token: &t [byte], seed: &s [byte], database: &d [byte], log_key: &k [byte]) -> [heap, conn_read, conn_write] (buffer.Buffer, int) {
+    if len(seed) != 32 {
+        return (buffer.empty(heap, 1), 11);
+    }
+    if !sent(heap, conn, startup_attest(heap, user, database)) {
+        return (buffer.empty(heap, 1), 6);
+    }
+    let (first, s1) = pg.receive_login(heap, conn);
+    if s1 != 0 {
+        return (first, s1);
+    }
+    var asked = 8;
+    borrow first as &fb in {
+        asked = offered(buffer.bytes(fb));
+    }
+    if asked != 0 {
+        return (first, asked);
+    }
+    buffer.drop(heap, first);
+    if !sent(heap, conn, initial(heap, token)) {
+        return (buffer.empty(heap, 1), 6);
+    }
+    let (second, s2) = pg.receive_login(heap, conn);
+    if s2 != 0 {
+        return (second, s2);
+    }
+    var at = 0 - 9;
+    borrow second as &sb in {
+        at = data_at(buffer.bytes(sb));
+    }
+    if at < 0 {
+        return (second, 0 - at);
+    }
+    var wrong_key = false;
+    let sig = box_slice(heap, 64, byte_of(0));
+    borrow second as &sb in {
+        let data = buffer.bytes(sb)[at..at + 64];
+        if len(log_key) != 0 && !bytes.equal(data[32..64], log_key) {
+            wrong_key = true;
+        } else {
+            borrow mut sig as &!sw in {
+                sign(heap, seed, data, database, contents(sw));
+            }
+        }
+    }
+    if wrong_key {
+        unbox_slice(heap, sig);
+        return (second, 10);
+    }
+    buffer.drop(heap, second);
+    var reply = buffer.empty(heap, 72);
+    borrow sig as &sr in {
+        buffer.drop(heap, reply);
+        reply = response(heap, contents(sr));
+    }
+    unbox_slice(heap, sig);
+    if !sent(heap, conn, reply) {
+        return (buffer.empty(heap, 1), 6);
+    }
+    // AuthenticationSASLFinal, or the refusal; after the first, what follows is read to ReadyForQuery
+    let (third, s3) = pg.receive_login(heap, conn);
+    if s3 != 0 {
+        return (third, s3);
+    }
+    var bad = false;
+    borrow third as &tb in {
+        bad = pg.failure(buffer.bytes(tb)) >= 0;
+    }
+    if bad {
+        return (third, 4);
+    }
+    let (all, s4) = pg.receive_more(heap, conn, third);
+    if s4 != 0 {
+        return (all, s4);
+    }
+    borrow all as &ab in {
+        bad = pg.failure(buffer.bytes(ab)) >= 0;
+    }
+    if bad {
+        return (all, 4);
+    }
+    return (all, 0);
+}

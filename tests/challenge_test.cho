@@ -1,0 +1,267 @@
+import std.buffer;
+import std.bytes;
+import std.test;
+import pg;
+import pg.challenge;
+
+// What `pg.challenge` encodes and decodes, with no server (docs/design.md section 12.3, gate 1). The signature is
+// checked against one made by another Ed25519 implementation (Python's `cryptography`), over the same message.
+
+fn hexv(c: int) -> [] int {
+    if c >= 97 {
+        return c - 87;
+    }
+    return c - 48;
+}
+
+fn unhex[&h, &s](heap: &!h Heap, text: &s [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.empty(heap, len(text) / 2);
+    var i = 0;
+    while i + 1 < len(text) {
+        out = buffer.push(heap, out, byte_of(hexv(int_of(text[i])) * 16 + hexv(int_of(text[i + 1]))));
+        i = i + 2;
+    }
+    return out;
+}
+
+fn b32[&h](heap: &!h Heap, b: buffer.Buffer, n: int) -> [heap] buffer.Buffer {
+    var o = buffer.push(heap, b, byte_of(n / 16777216 % 256));
+    o = buffer.push(heap, o, byte_of(n / 65536 % 256));
+    o = buffer.push(heap, o, byte_of(n / 256 % 256));
+    return buffer.push(heap, o, byte_of(n % 256));
+}
+
+// An authentication request: 'R', its length, `code`, then `rest`.
+fn auth[&h, &r](heap: &!h Heap, out: buffer.Buffer, code: int, rest: &r [byte]) -> [heap] buffer.Buffer {
+    var m = b32(heap, buffer.push(heap, out, byte_of(82)), 8 + len(rest));
+    m = b32(heap, m, code);
+    return buffer.append(heap, m, rest);
+}
+
+fn error_response[&h](heap: &!h Heap, out: buffer.Buffer) -> [heap] buffer.Buffer {
+    var m = b32(heap, buffer.push(heap, out, byte_of(69)), 4 + 2 + 4);
+    m = buffer.append(heap, m, "Sxyz");
+    return buffer.push(heap, buffer.push(heap, m, byte_of(0)), byte_of(0));
+}
+
+fn seed_hex() -> [] &static [byte] {
+    return "04f564e0bb99b362e5ca3081a89ab26880e9338590a9e44ef830a61c0925ea44";
+}
+
+fn test_startup_asks_for_the_challenge[&h](heap: &!h Heap) -> [heap] int {
+    let m = challenge.startup_attest(heap, "app", "main");
+    borrow m as &mb in {
+        let g = buffer.bytes(mb);
+        test.assert_eq(len(g), 41 + 3 + 4);
+        test.assert_eq(int_of(g[3]), len(g));
+        test.assert_eq(int_of(g[5]), 3);
+        test.assert(bytes.find(g, "cancho.attest") > 0);
+        test.assert(bytes.equal(g[len(g) - 3..len(g) - 2], "1"));
+        test.assert_eq(int_of(g[len(g) - 1]), 0);
+        test.assert_eq(int_of(g[len(g) - 2]), 0);
+    }
+    buffer.drop(heap, m);
+    return 0;
+}
+
+fn test_offered[&h](heap: &!h Heap) -> [heap] int {
+    let ok = auth(heap, buffer.empty(heap, 64), 10, "CANCHO-ED25519\0\0");
+    let scram = auth(heap, buffer.empty(heap, 64), 10, "SCRAM-SHA-256\0\0");
+    let both = auth(heap, buffer.empty(heap, 64), 10, "SCRAM-SHA-256\0CANCHO-ED25519\0\0");
+    let prefix = auth(heap, buffer.empty(heap, 64), 10, "CANCHO-ED2551\0\0");
+    let clear = auth(heap, buffer.empty(heap, 64), 3, "");
+    let refused = error_response(heap, buffer.empty(heap, 64));
+    borrow ok as &a in {
+        test.assert_eq(challenge.offered(buffer.bytes(a)), 0);
+    }
+    borrow scram as &a in {
+        test.assert_eq(challenge.offered(buffer.bytes(a)), 8);
+    }
+    borrow both as &a in {
+        test.assert_eq(challenge.offered(buffer.bytes(a)), 0);
+    }
+    borrow prefix as &a in {
+        test.assert_eq(challenge.offered(buffer.bytes(a)), 8);
+    }
+    borrow clear as &a in {
+        test.assert_eq(challenge.offered(buffer.bytes(a)), 8);
+    }
+    borrow refused as &a in {
+        test.assert_eq(challenge.offered(buffer.bytes(a)), 4);
+    }
+    buffer.drop(heap, ok);
+    buffer.drop(heap, scram);
+    buffer.drop(heap, both);
+    buffer.drop(heap, prefix);
+    buffer.drop(heap, clear);
+    buffer.drop(heap, refused);
+    return 0;
+}
+
+fn test_initial_and_response[&h](heap: &!h Heap) -> [heap] int {
+    let m = challenge.initial(heap, "TOKEN");
+    borrow m as &mb in {
+        let g = buffer.bytes(mb);
+        test.assert_eq(int_of(g[0]), 112);
+        test.assert_eq(int_of(g[4]), len(g) - 1);
+        test.assert(bytes.equal(g[5..19], "CANCHO-ED25519"));
+        test.assert_eq(int_of(g[19]), 0);
+        test.assert_eq(int_of(g[23]), 5);
+        test.assert(bytes.equal(g[24..29], "TOKEN"));
+        test.assert_eq(len(g), 29);
+    }
+    buffer.drop(heap, m);
+    let r = challenge.response(heap, "0123456789012345678901234567890123456789012345678901234567890123");
+    borrow r as &rb in {
+        let g = buffer.bytes(rb);
+        test.assert_eq(int_of(g[0]), 112);
+        test.assert_eq(int_of(g[4]), 68);
+        test.assert_eq(len(g), 69);
+    }
+    buffer.drop(heap, r);
+    return 0;
+}
+
+fn test_data_at[&h](heap: &!h Heap) -> [heap] int {
+    let data = unhex(heap, "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f");
+    var good = auth(heap, buffer.empty(heap, 128), 0, "");
+    var short = buffer.empty(heap, 128);
+    borrow data as &d in {
+        good = auth(heap, good, 11, buffer.bytes(d));
+        short = auth(heap, short, 11, buffer.bytes(d)[0..63]);
+    }
+    let refused = error_response(heap, buffer.empty(heap, 64));
+    let none = auth(heap, buffer.empty(heap, 64), 12, "");
+    borrow good as &g in {
+        let at = challenge.data_at(buffer.bytes(g));
+        test.assert_eq(at, 9 + 9);
+        test.assert_eq(int_of(buffer.bytes(g)[at + 63]), 63);
+    }
+    borrow short as &g in {
+        test.assert_eq(challenge.data_at(buffer.bytes(g)), 0 - 9);
+    }
+    borrow refused as &g in {
+        test.assert_eq(challenge.data_at(buffer.bytes(g)), 0 - 4);
+    }
+    borrow none as &g in {
+        test.assert_eq(challenge.data_at(buffer.bytes(g)), 0 - 9);
+    }
+    buffer.drop(heap, data);
+    buffer.drop(heap, good);
+    buffer.drop(heap, short);
+    buffer.drop(heap, refused);
+    buffer.drop(heap, none);
+    return 0;
+}
+
+fn test_message_and_signature[&h](heap: &!h Heap) -> [heap] int {
+    let data = unhex(heap, "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f");
+    let seed = unhex(heap, seed_hex());
+    let want = unhex(heap, "d5360d830bd6cce474d4d1c16b961fff4d7af590da8019f9d6d35513038208a540f46318001e8be6ceea8d1e3565016100216f30bff9c607194c1918a47ecd06");
+    let sig = box_slice(heap, 64, byte_of(0));
+    borrow data as &d in {
+        let m = challenge.message(heap, buffer.bytes(d), "main");
+        borrow m as &mb in {
+            let g = buffer.bytes(mb);
+            test.assert_eq(len(g), 19 + 64 + 4);
+            test.assert(bytes.equal(g[0..18], "cancho-db/login/v1"));
+            test.assert_eq(int_of(g[18]), 0);
+            test.assert_eq(int_of(g[19]), 0);
+            test.assert_eq(int_of(g[19 + 63]), 63);
+            test.assert(bytes.equal(g[83..87], "main"));
+        }
+        buffer.drop(heap, m);
+        borrow seed as &s in {
+            borrow mut sig as &!sw in {
+                challenge.sign(heap, buffer.bytes(s), buffer.bytes(d), "main", contents(sw));
+            }
+        }
+    }
+    borrow sig as &sr in {
+        borrow want as &w in {
+            test.assert(bytes.equal(contents(sr), buffer.bytes(w)));
+        }
+    }
+    // the database is signed: another name, another signature
+    let other = box_slice(heap, 64, byte_of(0));
+    borrow data as &d in {
+        borrow seed as &s in {
+            borrow mut other as &!ow in {
+                challenge.sign(heap, buffer.bytes(s), buffer.bytes(d), "mainx", contents(ow));
+            }
+        }
+    }
+    borrow other as &o in {
+        borrow want as &w in {
+            test.assert(!bytes.equal(contents(o), buffer.bytes(w)));
+        }
+    }
+    unbox_slice(heap, sig);
+    unbox_slice(heap, other);
+    buffer.drop(heap, data);
+    buffer.drop(heap, seed);
+    buffer.drop(heap, want);
+    return 0;
+}
+
+// Whether `split_password` takes `text`.
+fn taken_password[&h, &s](heap: &!h Heap, text: &s [byte]) -> [heap] bool {
+    let (t, s2, ok) = challenge.split_password(heap, text);
+    buffer.drop(heap, t);
+    buffer.drop(heap, s2);
+    return ok;
+}
+
+fn test_split_password[&h](heap: &!h Heap) -> [heap] int {
+    // base64url(bytes 100..139 || seed), unpadded, as mint.py prints it (made with Python's base64)
+    let (token, seed, ok) = challenge.split_password(heap, "ZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1-f4CBgoOEhYaHiImKiwT1ZOC7mbNi5cowgaiasmiA6TOFkKnkTvgwphwJJepE");
+    test.assert(ok);
+    let want = unhex(heap, seed_hex());
+    borrow token as &t in {
+        let g = buffer.bytes(t);
+        test.assert_eq(len(g), 40);
+        test.assert_eq(int_of(g[0]), 100);
+        test.assert_eq(int_of(g[39]), 139);
+    }
+    borrow seed as &s in {
+        borrow want as &w in {
+            test.assert(bytes.equal(buffer.bytes(s), buffer.bytes(w)));
+        }
+    }
+    buffer.drop(heap, token);
+    buffer.drop(heap, seed);
+    buffer.drop(heap, want);
+    // standard base64's `+`, padding, a stray character, too short, tail bits set
+    return 0;
+}
+
+fn test_split_bad_plus[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(!taken_password(heap, "ZGVm+2hp"));
+    return 0;
+}
+
+fn test_split_bad_pad[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(!taken_password(heap, "ZGVmZ2hp=="));
+    return 0;
+}
+
+fn test_split_bad_char[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(!taken_password(heap, "ZGVm*2hp"));
+    return 0;
+}
+
+fn test_split_too_short[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(!taken_password(heap, "ZGVmZ2hp"));
+    return 0;
+}
+
+fn test_split_tail_bits[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(!taken_password(heap, "ZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1-f4CBgoOEhYaHiImKiwT1ZOC7mbNi5cowgaiasmiA6TOFkKnkTvgwphwJJepEAB"));
+    return 0;
+}
+
+fn test_split_tail_zero[&h](heap: &!h Heap) -> [heap] int {
+    // the same with `AA`: a byte of zero more, tail bits zero; taken, and the seed moves by one
+    test.assert(taken_password(heap, "ZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1-f4CBgoOEhYaHiImKiwT1ZOC7mbNi5cowgaiasmiA6TOFkKnkTvgwphwJJepEAA"));
+    return 0;
+}

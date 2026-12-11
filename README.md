@@ -15,7 +15,8 @@ without reflection is [`docs/design.md`](docs/design.md) §6.
 ## Status
 
 **Slices 1 to 4 built:** startup, trust, cleartext-password and **SCRAM-SHA-256** login
-(the default of every PostgreSQL since 14), simple queries, extended queries with parameters,
+(the default of every PostgreSQL since 14), cancho-db's **login by challenge** (`pg.challenge`: the agent's key signs and never
+crosses the wire, [`docs/design.md` section 12](docs/design.md)), simple queries, extended queries with parameters,
 `describe`, prepared statements, and a generator of typed query functions (`tools/pgen.cho`, [below](#typed-queries-pgen)); checked against
 PostgreSQL 16 and the stock `psql` client. **TLS** with cancho's own TLS client, no foreign code: `sslmode` `disable` and
 `verify-full`, for the blocking connection (`pg.ssl`) and the pool (`pool.secure`) ([below](#tls), [`docs/tls.md`](docs/tls.md)). **Not yet:** MD5 login

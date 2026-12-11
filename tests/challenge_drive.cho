@@ -1,0 +1,185 @@
+edition 5;
+
+import std.buffer;
+import std.io;
+import pg;
+import pg.challenge;
+
+// Logs in to cancho-db by challenge and runs one statement (docs/design.md section 12.3, gate 2; driven by
+// tests/challenge_e2e.py).
+//
+//     challenge_drive <host> <port> <user> <database> <password> <log key, 64 hex digits, or -> <sql>
+//
+// `password` is what cancho-db's `mint.py password` prints; only its token crosses the wire, the seed signs. Prints
+// `login <status>`, and then, if logged in, the first value of the first row (or the command tag) or the error's message.
+
+fn put[&i, &t](io: &!i Io, text: &t [byte]) -> [io_write] int {
+    return io.write_all(io, text);
+}
+
+fn number_of[&t](text: &t [byte]) -> [] int {
+    if len(text) == 0 || len(text) > 17 {
+        return 0 - 1;
+    }
+    var n = 0;
+    var i = 0;
+    while i < len(text) {
+        let c = int_of(text[i]);
+        if c < 48 || c > 57 {
+            return 0 - 1;
+        }
+        n = n * 10 + (c - 48);
+        i = i + 1;
+    }
+    return n;
+}
+
+fn hexv(c: int) -> [] int {
+    if c >= 97 && c <= 102 {
+        return c - 87;
+    }
+    if c >= 48 && c <= 57 {
+        return c - 48;
+    }
+    return 0 - 1;
+}
+
+// The 32 bytes of 64 hex digits; empty for `-`, and for anything else that is not 64 hex digits.
+fn key_of[&h, &s](heap: &!h Heap, text: &s [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.empty(heap, 32);
+    if len(text) != 64 {
+        return out;
+    }
+    var i = 0;
+    while i < 64 {
+        let a = hexv(int_of(text[i]));
+        let b = hexv(int_of(text[i + 1]));
+        if a < 0 || b < 0 {
+            buffer.drop(heap, out);
+            return buffer.empty(heap, 1);
+        }
+        out = buffer.push(heap, out, byte_of(a * 16 + b));
+        i = i + 2;
+    }
+    return out;
+}
+
+// The error's message in `m`, or the first value of its first row, or its last command tag.
+fn say[&i, &b](io: &!i Io, m: &b [byte]) -> [io_write] int {
+    let e = pg.failure(m);
+    if e >= 0 {
+        let (f, t) = pg.error_field(m, e, 77);
+        put(io, "error ");
+        if f >= 0 {
+            put(io, m[f..t]);
+        }
+        put(io, "\n");
+        return 0;
+    }
+    let row = pg.first_row(m);
+    if row >= 0 {
+        let (f, t) = pg.value(m, row, 0);
+        put(io, "row ");
+        if f >= 0 {
+            put(io, m[f..t]);
+        }
+        put(io, "\n");
+        return 0;
+    }
+    var at = 0;
+    var tf = 0 - 1;
+    var tt = 0 - 1;
+    while pg.size(m, at) > 0 {
+        if pg.kind(m, at) == 67 {
+            let (f, t) = pg.tag(m, at);
+            tf = f;
+            tt = t;
+        }
+        at = at + pg.size(m, at);
+    }
+    put(io, "tag ");
+    if tf >= 0 {
+        put(io, m[tf..tt]);
+    }
+    put(io, "\n");
+    return 0;
+}
+
+fn run[&h, &g, &i, &c](heap: &!h Heap, args: &g Args, io: &!i Io, conn: &!c Conn) -> [heap, args, io_write, conn_read, conn_write] int {
+    let (token, seed, ok) = challenge.split_password(heap, arg(args, 5));
+    let key = key_of(heap, arg(args, 6));
+    var status = 12;
+    var reply = buffer.empty(heap, 1);
+    if ok {
+        borrow token as &t in {
+            borrow seed as &s in {
+                borrow key as &k in {
+                    let (r, st) = challenge.login(heap, conn, arg(args, 3), buffer.bytes(t), buffer.bytes(s), arg(args, 4), buffer.bytes(k));
+                    buffer.drop(heap, reply);
+                    reply = r;
+                    status = st;
+                }
+            }
+        }
+    }
+    buffer.drop(heap, token);
+    buffer.drop(heap, seed);
+    buffer.drop(heap, key);
+    put(io, "login ");
+    io.print_nat(io, status);
+    put(io, "\n");
+    if status != 0 {
+        borrow reply as &rr in {
+            say(io, buffer.bytes(rr));
+        }
+        buffer.drop(heap, reply);
+        return status;
+    }
+    buffer.drop(heap, reply);
+    let (answer, qs) = pg.simple(heap, conn, arg(args, 7));
+    borrow answer as &ar in {
+        say(io, buffer.bytes(ar));
+    }
+    buffer.drop(heap, answer);
+    return qs;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock } = split(world);
+    release(ffi);
+    release(fs);
+    release(clock);
+    var status = 100;
+    borrow args as &g in {
+        if arg_count(g) >= 8 {
+            status = 101;
+            let port = number_of(arg(g, 2));
+            if port > 0 && port < 65536 {
+                status = 102;
+                borrow net as &nn in {
+                    match tcp_connect(nn, arg(g, 1), port) {
+                        Dialed::Ok(c) => {
+                            var conn = c;
+                            borrow mut conn as &!ch in {
+                                borrow mut heap as &!h in {
+                                    borrow mut io as &!i in {
+                                        status = run(h, g, i, ch);
+                                    }
+                                }
+                            }
+                            conn_close(conn);
+                        }
+                        Dialed::Failed(e) => {
+                            status = 103;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    release(net);
+    release(args);
+    release(io);
+    release(heap);
+    return status;
+}

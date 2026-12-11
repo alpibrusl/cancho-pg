@@ -61,6 +61,13 @@ jobs:
         working-directory: pg
         run: ../cancho/target/release/cancho test tests/pg_test.cho src/pg.cho --std
 
+      # The login by challenge to cancho-db (docs/design.md section 12) with no server: the messages, and the signature against
+      # one Python's `cryptography` made. Against cancho-db's engine and its mutants: tests/challenge_e2e.py and
+      # tests/challenge_mutants.py, by hand (CI does not build cancho-db).
+      - name: Challenge login unit tests (no server)
+        working-directory: pg
+        run: ../cancho/target/release/cancho test tests/challenge_test.cho src/challenge.cho src/pg.cho --std
+
       # What the pool decides with no server (the arguments of `reconnect`, what is due when, the waits), and that the script
       # `pgen` writes is a Parse and a Sync for each statement.
       - name: Pool unit tests (no server)
@@ -141,8 +148,9 @@ jobs:
           PGDATABASE=postgres python3 pooler/tests/pooler_e2e.py build/pooler
 
       # A consumer locks names from the checked-in stores; each must be the store of its source: pg (src/pg.cho), pg.pool
-      # (src/pool.cho, requiring the names it calls of pg and of cancho's tls), pg.ssl (src/ssl.cho, the same).
-      - name: The published stores are the stores of src/pg.cho, src/pool.cho and src/ssl.cho
+      # (src/pool.cho, requiring the names it calls of pg and of cancho's tls), pg.ssl (src/ssl.cho, the same), pg.challenge
+      # (src/challenge.cho, requiring names of pg).
+      - name: The published stores are the stores of src/pg.cho, src/pool.cho, src/ssl.cho and src/challenge.cho
         working-directory: pg
         env:
           CANCHO: ${{ github.workspace }}/cancho/target/release/cancho
