@@ -68,6 +68,13 @@ jobs:
         working-directory: pg
         run: ../cancho/target/release/cancho test tests/challenge_test.cho src/challenge.cho src/pg.cho --std
 
+      # Its driver, over a bare connection and over TLS (pg.challenge_tls, docs/design.md section 13): it builds.
+      - name: Challenge login driver builds
+        working-directory: pg
+        run: |
+          mkdir -p build
+          ../cancho/target/release/cancho build --std tests/challenge_drive.cho src/challenge.cho src/challenge_tls.cho src/ssl.cho src/pg.cho build/deps/*.cho -o build/challenge_drive
+
       # What the pool decides with no server (the arguments of `reconnect`, what is due when, the waits), and that the script
       # `pgen` writes is a Parse and a Sync for each statement.
       - name: Pool unit tests (no server)
@@ -149,8 +156,8 @@ jobs:
 
       # A consumer locks names from the checked-in stores; each must be the store of its source: pg (src/pg.cho), pg.pool
       # (src/pool.cho, requiring the names it calls of pg and of cancho's tls), pg.ssl (src/ssl.cho, the same), pg.challenge
-      # (src/challenge.cho, requiring names of pg).
-      - name: The published stores are the stores of src/pg.cho, src/pool.cho, src/ssl.cho and src/challenge.cho
+      # (src/challenge.cho, requiring names of pg), pg.challenge_tls (src/challenge_tls.cho, requiring names of pg, pg.challenge and pg.ssl).
+      - name: The published stores are the stores of the five sources
         working-directory: pg
         env:
           CANCHO: ${{ github.workspace }}/cancho/target/release/cancho

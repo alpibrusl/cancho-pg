@@ -4,11 +4,17 @@ import std.buffer;
 import std.io;
 import pg;
 import pg.challenge;
+import pg.challenge_tls;
+import pg.ssl;
+import tls;
 
 // Logs in to cancho-db by challenge and runs one statement (docs/design.md section 12.3, gate 2; driven by
 // tests/challenge_e2e.py).
 //
-//     challenge_drive <host> <port> <user> <database> <password> <log key, 64 hex digits, or -> <sql>
+//     challenge_drive <host> <port> <user> <database> <password> <log key, 64 hex digits, or -> <sql> [<server name> <ca file>]
+//
+// With a server name and a PEM file of roots, over TLS `verify-full` (`pg.challenge_tls`, docs/design.md section 13); a TLS that does
+// not start is `login <status>` and the engine's tag.
 //
 // `password` is what cancho-db's `mint.py password` prints; only its token crosses the wire, the seed signs. Prints
 // `login <status>`, and then, if logged in, the first value of the first row (or the command tag) or the error's message.
@@ -144,11 +150,101 @@ fn run[&h, &g, &i, &c](heap: &!h Heap, args: &g Args, io: &!i Io, conn: &!c Conn
     return qs;
 }
 
+fn pem_max() -> [] int {
+    return 2097152;
+}
+
+fn run_tls[&h, &g, &i, &f, &k](heap: &!h Heap, args: &g Args, io: &!i Io, conn: Conn, fs: &f Fs(""), clock: &k Clock) -> [heap, args, io_write, conn_read, conn_write, fs_read(""), clock] (Conn, int) {
+    var entropy = buffer.empty(heap, 32);
+    var pem = buffer.empty(heap, 1);
+    region a {
+        let raw = alloc_slice[a](32, byte_of(0));
+        if fs_read(fs, "/dev/urandom", raw) == 32 {
+            entropy = buffer.append(heap, entropy, raw);
+        }
+    }
+    let big = box_slice(heap, pem_max(), byte_of(0));
+    borrow mut big as &!bw in {
+        let got = fs_read(fs, arg(args, 9), contents(bw));
+        if got > 0 && got < pem_max() {
+            pem = buffer.append(heap, pem, contents(bw)[0..got]);
+        }
+    }
+    unbox_slice(heap, big);
+    var status = 16;
+    var link_made = false;
+    var opened = 0;
+    var out_conn = conn;
+    borrow entropy as &er in {
+        borrow pem as &pr in {
+            let (link, st) = ssl.open(heap, out_conn, pg.sslmode_verify_full(), arg(args, 8), buffer.bytes(er), buffer.bytes(pr), clock_unix_ms(clock));
+            var l = link;
+            opened = st;
+            if st != 0 {
+                put(io, "login ");
+                io.print_nat(io, st);
+                put(io, "\n");
+                borrow l as &lr in {
+                    put(io, "tag ");
+                    put(io, ssl.reason(lr, st));
+                    put(io, "\n");
+                }
+                status = st;
+            } else {
+                borrow mut l as &!lw in {
+                    status = login_over(heap, args, io, lw);
+                }
+            }
+            out_conn = ssl.close(heap, l);
+        }
+    }
+    buffer.drop(heap, entropy);
+    buffer.drop(heap, pem);
+    return (out_conn, status);
+}
+
+fn login_over[&h, &g, &i, &l](heap: &!h Heap, args: &g Args, io: &!i Io, link: &!l ssl.Link) -> [heap, args, io_write, conn_read, conn_write] int {
+    let (token, seed, ok) = challenge.split_password(heap, arg(args, 5));
+    let key = key_of(heap, arg(args, 6));
+    var status = 12;
+    var reply = buffer.empty(heap, 1);
+    if ok {
+        borrow token as &t in {
+            borrow seed as &s in {
+                borrow key as &k in {
+                    let (r, st) = challenge_tls.login(heap, link, arg(args, 3), buffer.bytes(t), buffer.bytes(s), arg(args, 4), buffer.bytes(k));
+                    buffer.drop(heap, reply);
+                    reply = r;
+                    status = st;
+                }
+            }
+        }
+    }
+    buffer.drop(heap, token);
+    buffer.drop(heap, seed);
+    buffer.drop(heap, key);
+    put(io, "login ");
+    io.print_nat(io, status);
+    put(io, "\n");
+    if status != 0 {
+        borrow reply as &rr in {
+            say(io, buffer.bytes(rr));
+        }
+        buffer.drop(heap, reply);
+        return status;
+    }
+    buffer.drop(heap, reply);
+    let (answer, qs) = ssl.simple(heap, link, arg(args, 7));
+    borrow answer as &ar in {
+        say(io, buffer.bytes(ar));
+    }
+    buffer.drop(heap, answer);
+    return qs;
+}
+
 fn main(world: World) -> [] int {
     let Split { io, ffi, fs, heap, args, net, clock } = split(world);
     release(ffi);
-    release(fs);
-    release(clock);
     var status = 100;
     borrow args as &g in {
         if arg_count(g) >= 8 {
@@ -160,10 +256,24 @@ fn main(world: World) -> [] int {
                     match tcp_connect(nn, arg(g, 1), port) {
                         Dialed::Ok(c) => {
                             var conn = c;
-                            borrow mut conn as &!ch in {
+                            if arg_count(g) >= 10 {
                                 borrow mut heap as &!h in {
                                     borrow mut io as &!i in {
-                                        status = run(h, g, i, ch);
+                                        borrow fs as &f in {
+                                            borrow clock as &k in {
+                                                let (back, st) = run_tls(h, g, i, conn, f, k);
+                                                conn = back;
+                                                status = st;
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                borrow mut conn as &!ch in {
+                                    borrow mut heap as &!h in {
+                                        borrow mut io as &!i in {
+                                            status = run(h, g, i, ch);
+                                        }
                                     }
                                 }
                             }
@@ -178,6 +288,8 @@ fn main(world: World) -> [] int {
         }
     }
     release(net);
+    release(fs);
+    release(clock);
     release(args);
     release(io);
     release(heap);

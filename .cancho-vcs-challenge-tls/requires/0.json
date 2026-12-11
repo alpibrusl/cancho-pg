@@ -1,0 +1,12 @@
+{
+  "store": "../.cancho-vcs",
+  "lock": {
+    "entries": {
+      "failure": {
+        "sig_id": "2d140afb950aad0438c58c94440f6be6f1860016c5759bf92ecf816957c638fb",
+        "stage_id": "3a9f72b6a2b72a621f732536a3e207bfab1e85ef0e0c2774ef60dbc4d83615d8",
+        "source_hash": "32333f5568158cef323e3bec5a0c5b7f10fca004d360dc132aa178c7c811f2bf"
+      }
+    }
+  }
+}

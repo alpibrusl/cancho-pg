@@ -15,8 +15,8 @@ without reflection is [`docs/design.md`](docs/design.md) §6.
 ## Status
 
 **Slices 1 to 4 built:** startup, trust, cleartext-password and **SCRAM-SHA-256** login
-(the default of every PostgreSQL since 14), cancho-db's **login by challenge** (`pg.challenge`: the agent's key signs and never
-crosses the wire, [`docs/design.md` section 12](docs/design.md)), simple queries, extended queries with parameters,
+(the default of every PostgreSQL since 14), cancho-db's **login by challenge** (`pg.challenge`, and over TLS `pg.challenge_tls`: the agent's key signs and never
+crosses the wire, [`docs/design.md` sections 12 and 13](docs/design.md)), simple queries, extended queries with parameters,
 `describe`, prepared statements, and a generator of typed query functions (`tools/pgen.cho`, [below](#typed-queries-pgen)); checked against
 PostgreSQL 16 and the stock `psql` client. **TLS** with cancho's own TLS client, no foreign code: `sslmode` `disable` and
 `verify-full`, for the blocking connection (`pg.ssl`) and the pool (`pool.secure`) ([below](#tls), [`docs/tls.md`](docs/tls.md)). **Not yet:** MD5 login
@@ -484,6 +484,8 @@ against a `postgres:16` with TLS on, and checks that the three checked-in packag
 src/pg.cho          the driver: login (trust, cleartext, SCRAM-SHA-256), simple and extended queries, describe, prepared statements
 src/pool.cho        pg.pool: a few non-blocking connections, pipelined, for a loop that must not wait, and that makes its own (over TLS with `secure`)
 src/ssl.cho         pg.ssl: a blocking connection that may be TLS (sslmode disable or verify-full)
+src/challenge.cho   pg.challenge: cancho-db's login by challenge (the key signs, the token travels)
+src/challenge_tls.cho  pg.challenge_tls: the same over a pg.ssl link, for a client on another machine
 tools/pgen.cho      the generator of typed query functions from .sql files
 examples/          psql.cho, psql_tls.cho and describe.cho: small command-line clients
 cancho.toml       the compiler and the one dependency (cancho's tls package)

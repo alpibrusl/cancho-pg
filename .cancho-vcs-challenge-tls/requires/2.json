@@ -1,0 +1,22 @@
+{
+  "store": "../.cancho-vcs-ssl",
+  "lock": {
+    "entries": {
+      "receive_login": {
+        "sig_id": "95376ccb20cb8be5227cdf61fee9f45b2e379675345b7ab428e78010676c2277",
+        "stage_id": "95938a589eb2cab34494cdda65b1fae82dea9058382c94bf4396ef73d5d27641",
+        "source_hash": "189442f0c69a1a7ef5d9ffd9d3ef4998c466609271d08fca657943e1f1772989"
+      },
+      "receive_more": {
+        "sig_id": "f75a153552431ea047c2fa692b16569114b06d5a7e045662271b18881fe6a36c",
+        "stage_id": "51f13e53004010027ea20fd0c298ad96359a09211e40cf76c869d993db3fe997",
+        "source_hash": "189442f0c69a1a7ef5d9ffd9d3ef4998c466609271d08fca657943e1f1772989"
+      },
+      "send": {
+        "sig_id": "9c11cbe4b3beec45716ef9c6aa6682b27ae7008271beee434a714ca3e311aebc",
+        "stage_id": "9888d89f3415836da50e14b0f36700d353b7473def9a36ae77aca3f823818520",
+        "source_hash": "189442f0c69a1a7ef5d9ffd9d3ef4998c466609271d08fca657943e1f1772989"
+      }
+    }
+  }
+}

@@ -585,3 +585,51 @@ The signature is Ed25519, by the token's last key, over `"cancho-db/login/v1" ||
   checked, a refusal after the signature taken as a success).
 * **Attestation** (6de part 2) is not here: commits made over this login are signed by the server's log key and name the token,
   as with a password login, and are not attested by the agent.
+
+## 13. The login by challenge over TLS (`pg.challenge_tls`)
+
+> **Status: built** (2026-12-11). 13.1 and 13.2 were written before the code; 13.3 says what was built and measured, and where it differs.
+
+**The problem** (**read**: cancho-db `docs/m3-engine.md` 6br): cancho-db takes a client from another machine only over TLS and with a
+login. Section 12's `challenge.login` speaks over a bare `Conn`, so it reaches only an engine on the same machine. Found taking
+cancho-web's `users_pg` from QEMU to a Raspberry Pi 4 whose database is on another board.
+
+### 13.1 The change
+
+* **`challenge_tls.login(heap, link, user, token, seed, database, log_key)`** (13.3: a module of its own, not `pg.ssl`): section 12.1's exchange over a `Link`, with
+  `challenge.login`'s statuses (0, 1 to 3, 4, 6 (here: a write the engine refused, as `ssl.login`), 8, 9, 10, 11) and `pg.ssl`'s
+  (13 to 16) from `ssl.open` before it. Every decision is `pg.challenge`'s pure parts (`startup_attest`, `offered`, `initial`,
+  `data_at`, `sign`, `response`); only the transport is `pg.ssl`'s, as `ssl.login` is to `pg.login`.
+* **The link is not bound into the signature.** cancho-db's message is `"cancho-db/login/v1" || 0 || nonce || log key || database`
+  (section 12.1); a channel binding would be cancho-db's change first. Over `verify-full` the client has checked the server's
+  certificate before it signs, and with `log_key` it also holds the server to the log.
+* Its store requires names of `pg`'s, `pg.challenge`'s and `pg.ssl`'s.
+
+### 13.2 Gates (fixed before the code)
+
+1. **Against cancho-db's engine with TLS** (`tests/challenge_e2e.py --tls`, by hand): the engine with `tls=` a directory holding a
+   certificate from `tests/tls_certs.sh`, and `logins=challenge`. The client comes in over `verify-full` to the name `pg.test`; the
+   cases of section 12.3 gate 2 (create, insert with the log key, count, `drop` refused, a wrong log key 10, a foreign root, a
+   wrong seed, a missing branch), then: a trust store without the server's authority is 15 (`x509-unknown-issuer`) and nothing is
+   signed; the log verifies with both of cancho-db's verifiers.
+2. The engine treats a client as **from another machine** only by its address; the Mac runs both, so this gate does not exercise
+   6br's refusal in clear. That is exercised on the boards (section 13.3, if it is written).
+3. **Mutants** of the new function, each killed by gate 1: the log-key check skipped; a refusal after the signature taken as success.
+
+### 13.3 As built
+
+* **A module of its own, `pg.challenge_tls`** (`src/challenge_tls.cho`), where 13.1 had a function of `pg.ssl` (**changed while
+  building**): in `pg.ssl` it made every program on `pg.ssl` name `src/challenge.cho` too, and the TLS tests' build of
+  `examples/psql_tls.cho` failed for it. Now `pg.ssl` gains only `receive_login` and `receive_more` (its own reads, as `pg`'s of
+  section 12.4), and programs that do not log in by challenge build as before. Its store is `.cancho-vcs-challenge-tls`.
+* **Gate 1** (**measured**, cancho-db at 4cf5b26, by hand): `tests/challenge_e2e.py --tls`, 12 checks pass: section 12's cases over
+  `verify-full` to `pg.test`, and a trust store of another authority is 15 `x509-unknown-issuer` before anything is signed; the log
+  verifies with both of cancho-db's verifiers. The run without `--tls` still passes its 11.
+* **Gate 3** (**measured**): `tests/challenge_mutants.py`, 10 mutants, 10 killed; the two of this module by `--tls`.
+* **Gate 2, on two machines** (**measured** 2026-12-11, by hand): cancho-db's engine on a Raspberry Pi 5 (Linux) with `tls=` and
+  `logins=challenge`; cancho-web's `users_pg`, rebuilt on `pg.challenge_tls`, as a program file of cancho-os 0.0.118 on a Raspberry
+  Pi 4, its date from SNTP, its roots a test CA, `verify-full` to the address it dials. Create, list, delete and a refused body
+  answered over HTTP; the engine's log, exported afterwards, is `ok commits=14 branches=1 level=2` for both of cancho-db's
+  verifiers. From a third machine, psql in clear is `tls-required` and with TLS and a password `login-challenge-required`.
+  **Found there:** `ssl.open` calls `conn_nodelay`, which cancho's `--program` target does not offer; the run used a copy of
+  `src/ssl.cho` without that line (cancho-os has no Nagle delay to turn off). Open: the target, or `pg.ssl`, should allow it.

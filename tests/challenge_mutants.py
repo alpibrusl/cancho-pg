@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Gate 3 of docs/design.md section 12.3: single-edit mutants of src/challenge.cho, each of which must make a test fail.
+"""Gate 3 of docs/design.md sections 12.3 and 13.2: single-edit mutants of src/challenge.cho and of src/challenge_tls.cho, each of which must make a test fail.
 
     CANCHO=... python3 tests/challenge_mutants.py                     unit tests only (tests/challenge_test.cho)
     CANCHO=... CANCHO_DB=... PYTHON_CRYPTO=... python3 tests/challenge_mutants.py
-                                                                     and then tests/challenge_e2e.py, for those the unit tests miss
+                                                                     and then tests/challenge_e2e.py, plain and --tls, for those the unit tests miss
 
 For each mutant: save the file, make the edit, run the suites until the first failure, restore the file and check with `cmp`
 that it is the same bytes. Prints one line per mutant (`killed by <suite>` or `SURVIVED`) and a count; exit 1 if any survived.
@@ -17,9 +17,10 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CANCHO = os.environ.get("CANCHO", "cancho")
-FILE = os.path.join(ROOT, "src/challenge.cho")
+CHALLENGE = os.path.join(ROOT, "src/challenge.cho")
+TLS = os.path.join(ROOT, "src/challenge_tls.cho")
 
-# (name, old text, new text)
+# (name, old text, new text[, file])
 MUTANTS = [
     ("the database is not signed", "    return buffer.append(heap, buffer.append(heap, m, data), database);",
      "    return buffer.append(heap, m, data);"),
@@ -32,6 +33,9 @@ MUTANTS = [
      "                if q - p >= 13 && bytes.equal(m[p..p + 13], mechanism()[0..13]) {"),
     ("the tail bits of a password are not checked", "    if bits != 0 {\n        ok = false;", "    if false {\n        ok = false;"),
     ("a refusal after the signature is called a success", "    if bad {\n        return (third, 4);\n    }", "    if false {\n        return (third, 4);\n    }"),
+    ("over TLS, the log key is not checked", "        if len(log_key) != 0 && !bytes.equal(data[32..64], log_key) {", "        if false {", TLS),
+    ("over TLS, a refusal after the signature is called a success", "    if bad {\n        return (third, 4);\n    }",
+     "    if false {\n        return (third, 4);\n    }", TLS),
 ]
 
 
@@ -44,19 +48,25 @@ def e2e():
     return subprocess.run([sys.executable, "tests/challenge_e2e.py"], cwd=ROOT, capture_output=True).returncode == 0
 
 
+def e2e_tls():
+    return subprocess.run([sys.executable, "tests/challenge_e2e.py", "--tls"], cwd=ROOT, capture_output=True).returncode == 0
+
+
 def main():
     suites = [("unit", unit)]
     if os.environ.get("CANCHO_DB"):
         suites.append(("e2e", e2e))
+        suites.append(("e2e --tls", e2e_tls))
     for name, run in suites:
         if not run():
             print(f"the {name} suite fails before any mutant")
             return 2
     saved = tempfile.mkdtemp(prefix="challenge-mutants-")
-    copy = os.path.join(saved, "challenge.cho")
-    shutil.copyfile(FILE, copy)
     survived = 0
-    for name, old, new in MUTANTS:
+    for name, old, new, *where in MUTANTS:
+        FILE = where[0] if where else CHALLENGE
+        copy = os.path.join(saved, os.path.basename(FILE))
+        shutil.copyfile(FILE, copy)
         text = open(copy).read()
         if text.count(old) != 1:
             print(f"NOT FOUND  {name}")
