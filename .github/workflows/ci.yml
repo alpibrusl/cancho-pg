@@ -9,7 +9,7 @@ env:
   # The compiler these sources are built and tested with. A package store records no hash
   # of the `std` it was published against, so the revision is part of the contract. It is
   # also `[package] cancho` in cancho.toml (checked below), and it has packages/tls (docs/tls.md).
-  CANCHO_REV: f4ead824f33b291a0ad7620a34a0c1346a7abe4f
+  CANCHO_REV: 431f76288e9bbcfa361f608e1355b55b2de25523
 
 jobs:
   test:
@@ -35,7 +35,7 @@ jobs:
       - name: Build cancho
         if: steps.compiler.outputs.cache-hit != 'true'
         working-directory: cancho
-        run: cargo build --release -p cancho
+        run: sh scripts/build-standalone.sh --seed --rev "$(git rev-parse HEAD)" --out target/release
 
       - name: The reference client
         run: which psql || (sudo apt-get update -q && sudo apt-get install -y -q postgresql-client)
